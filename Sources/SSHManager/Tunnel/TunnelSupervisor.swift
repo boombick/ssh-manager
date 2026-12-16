@@ -13,6 +13,7 @@ final class TunnelSupervisor: ObservableObject {
     private var statsTimer: Timer?
     private let pingMonitor = PingMonitor()
     private var pingCancellable: AnyCancellable?
+    private var historyCancellable: AnyCancellable?
     let history: HistoryStore?
     private var lastByteSnapshot: [UUID: ByteCounters] = [:]
 
@@ -57,11 +58,13 @@ final class TunnelSupervisor: ObservableObject {
     private func startPingMonitor() {
         refreshPingTargets()
         pingCancellable = pingMonitor.$results
-            .sink { [weak self] new in
-                guard let self else { return }
-                self.pings = new
-                self.writeHistorySamples()
-            }
+            .sink { [weak self] new in self?.pings = new }
+        // results публикуется на каждую цель отдельно; пишем историю один раз за раунд.
+        // ponytail: debounce 4s ловит конец раунда (timeout 3s < 4s < interval 10s);
+        // поменяешь эти константы — пересчитай, или эмить раунд целиком из PingMonitor
+        historyCancellable = pingMonitor.$results
+            .debounce(for: .seconds(4), scheduler: RunLoop.main)
+            .sink { [weak self] _ in self?.writeHistorySamples() }
         pingMonitor.start()
     }
 
